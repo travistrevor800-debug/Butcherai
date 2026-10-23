@@ -1,6 +1,8 @@
 import torch
 from torch import nn
-from .config import VOCAB_SIZE, BLOCK_SIZE, N_EMBD, N_HEAD, N_LAYER, DROPOUT
+
+from .config import BLOCK_SIZE, N_EMBD, N_HEAD, N_LAYER, DROPOUT
+
 
 class CausalSelfAttention(nn.Module):
     def __init__(self):
@@ -10,13 +12,15 @@ class CausalSelfAttention(nn.Module):
         )
         self.register_buffer(
             "mask",
-            torch.triu(torch.ones(BLOCK_SIZE, BLOCK_SIZE), diagonal=1).bool()
+            torch.triu(torch.ones(BLOCK_SIZE, BLOCK_SIZE), diagonal=1).bool(),
+            persistent=False,
         )
 
     def forward(self, x):
         t = x.size(1)
-        y, _ = self.attn(x, x, x, attn_mask=self.mask[:t, :t])
+        y, _ = self.attn(x, x, x, attn_mask=self.mask[:t, :t], need_weights=False)
         return y
+
 
 class Block(nn.Module):
     def __init__(self):
@@ -36,18 +40,20 @@ class Block(nn.Module):
         x = x + self.mlp(self.ln2(x))
         return x
 
+
 class ButcherAI(nn.Module):
-    def __init__(self):
+    def __init__(self, vocab_size: int):
         super().__init__()
-        self.token_embedding = nn.Embedding(VOCAB_SIZE, N_EMBD)
+        self.vocab_size = vocab_size
+        self.token_embedding = nn.Embedding(vocab_size, N_EMBD)
         self.position_embedding = nn.Embedding(BLOCK_SIZE, N_EMBD)
         self.blocks = nn.Sequential(*[Block() for _ in range(N_LAYER)])
         self.ln = nn.LayerNorm(N_EMBD)
-        self.head = nn.Linear(N_EMBD, VOCAB_SIZE, bias=False)
-        self.head.weight = self.token_embedding.weight
+        self.head = nn.Linear(N_EMBD, vocab_size, bias=False)
+        self.head.weight = self.token_embedding.weight  # weight tying
 
     def forward(self, idx, targets=None):
-        b, t = idx.shape
+        _, t = idx.shape
         pos = torch.arange(t, device=idx.device)
         x = self.token_embedding(idx) + self.position_embedding(pos)
         x = self.blocks(x)
@@ -56,7 +62,6 @@ class ButcherAI(nn.Module):
         loss = None
         if targets is not None:
             loss = nn.functional.cross_entropy(
-                logits.reshape(-1, VOCAB_SIZE),
-                targets.reshape(-1)
+                logits.reshape(-1, self.vocab_size), targets.reshape(-1)
             )
         return logits, loss
